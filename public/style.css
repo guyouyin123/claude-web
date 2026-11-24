@@ -1865,3 +1865,68 @@ body:has(.modal:not([hidden])) .topbar { display: none; }
 .share-mode #topbar,
 .share-mode .rename-btn,
 .share-mode .h-tags-row { display: none; }
+
+/* ---- 页面目录（全部 / 收藏） ---- */
+.folder-new-btn {
+  padding: 4px 10px;
+  font-size: 12px;
+  border: 1px dashed rgba(255, 255, 255, 0.7);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.15);
+  color: var(--sidebar-header-text, #fff);
+  cursor: pointer;
+}
+.folder-new-btn:hover { background: rgba(255, 255, 255, 0.28); }
+.folder-name {
+  flex: 1;
+  font-weight: 600;
+  color: var(--text-1);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.folder-op {
+  border: none;
+  background: transparent;
+  color: var(--text-4);
+  cursor: pointer;
+  font-size: 13px;
+  padding: 0 4px;
+  opacity: 0;
+}
+.folder-header:hover .folder-op { opacity: 1; }
+.folder-op:hover { color: var(--text-1); }
+.folder-node > .project-body { padding-left: 12px; }
+.project-header.drop-over { outline: 2px dashed var(--accent); outline-offset: -2px; }
+.folder-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 160px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--bg-surface, #fff);
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+}
+.folder-menu button {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  text-align: left;
+  font-size: 12px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.folder-menu button:hover { background: var(--line-1); }
+.folder-menu button.on { color: var(--accent); font-weight: 600; }
+.folder-header.drop-before { box-shadow: inset 0 3px 0 var(--accent); }
+.folder-header.drop-after { box-shadow: inset 0 -3px 0 var(--accent); }
+.folder-ic { width: 16px; height: 16px; flex: none; vertical-align: -3px; }
+.folder-ic-open,
+.folder-node.open > .folder-header .folder-ic-closed { display: none; }
+.folder-node.open > .folder-header .folder-ic-open { display: inline; }
+.session-move-btn .folder-ic { width: 13px; height: 13px; vertical-align: -2px; }
+.folder-menu .folder-ic { margin-right: 6px; }

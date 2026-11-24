@@ -16,6 +16,7 @@ const chokidar = require('chokidar');
 //     ├── session-names.json       会话自定义名映射
 //     ├── pinned.json              置顶会话 id 数组
 //     ├── favorite.json            收藏会话 id 数组
+//     ├── folders.json             全部/收藏页的手动目录
 //     └── shared.json              已分享会话 id 数组（分享端口只放行这些）
 //
 // 优先级：env CLAUDE_DIR > bootstrap.json.claudeDir > ~/.claude
@@ -119,6 +120,8 @@ let sessionNames = {};
 let pinnedSet = new Set();
 let favoriteSet = new Set();
 let sharedSet = new Set();
+// 页面目录（只影响侧栏分组）：{ all|favorite: { list: [{id, name}], assign: { sessionId: folderId } } }
+let folders = {};
 
 function loadNames() {
   sessionNames = readJsonOr(appPath('session-names.json'), {}) || {};
@@ -141,6 +144,14 @@ function loadFavorite() {
 }
 function saveFavorite() {
   atomicWriteJson(appPath('favorite.json'), [...favoriteSet]);
+}
+
+function loadFolders() {
+  const f = readJsonOr(appPath('folders.json'), {});
+  folders = (f && typeof f === 'object' && !Array.isArray(f)) ? f : {};
+}
+function saveFolders() {
+  atomicWriteJson(appPath('folders.json'), folders);
 }
 
 function loadShared() {
@@ -321,6 +332,13 @@ function classifyUserText(text) {
   return { kind: 'plain', display: t };
 }
 
+// 后台任务结束通知等：文件里是 type=user，但不是用户本人发的
+function isSystemNotice(obj, text) {
+  const kind = obj.origin && obj.origin.kind;
+  return obj.promptSource === 'system' || (!!kind && kind !== 'human')
+    || (text || '').trimStart().startsWith('<task-notification>');
+}
+
 async function parseSessionFile(filePath, projectPath) {
   const sessionId = path.basename(filePath, '.jsonl');
   let firstUserText = '';
@@ -362,7 +380,7 @@ async function parseSessionFile(filePath, projectPath) {
       const content = obj.message.content;
       if (isRealUserMessage(content)) {
         const text = extractTextFromContent(content).trim();
-        if (text) {
+        if (text && !isSystemNotice(obj, text)) {
           const c = classifyUserText(text);
           if (c.kind === 'caveat' || c.kind === 'output') continue; // 不计入"问"
           const display = c.display || text;
@@ -509,6 +527,16 @@ async function readSessionMessages(filePath, sessionId, agentId = '') {
     if (obj.type === 'user' && obj.message) {
       if (obj.isMeta && !keepMeta) continue; // 系统注入的 meta 消息，跳过
       const content = obj.message.content;
+      const noticeText = typeof content === 'string' ? content : '';
+      if (isSystemNotice(obj, noticeText) && (noticeText || Array.isArray(content) && !content.some(b => b && b.type === 'tool_result'))) {
+        push({
+          role: 'system_notice',
+          timestamp: obj.timestamp,
+          uuid: obj.uuid,
+          blocks: [{ type: 'text', text: (noticeText || extractTextFromContent(content)).trim() }],
+        });
+        continue;
+      }
       if (typeof content === 'string') {
         const c = classifyUserText(content);
         if (c.kind === 'caveat') continue; // 隐藏 caveat
@@ -908,6 +936,11 @@ app.delete('/api/sessions/:id', (req, res) => {
   }
   if (pinnedSet.delete(id)) { try { savePinned(); } catch {} }
   if (favoriteSet.delete(id)) { try { saveFavorite(); } catch {} }
+  let inFolder = false;
+  for (const scope of Object.values(folders)) {
+    if (scope && scope.assign && scope.assign[id]) { delete scope.assign[id]; inFolder = true; }
+  }
+  if (inFolder) { try { saveFolders(); } catch {} }
   if (tagAssignments[id]) {
     delete tagAssignments[id];
     try { saveTags(); } catch (e) { console.warn('清理标签绑定失败:', e.message); }
@@ -1100,7 +1133,15 @@ app.put('/api/sessions/:id/share', (req, res) => {
 
 // ---------- Pinned / Favorite ----------
 app.get('/api/preferences', (req, res) => {
-  res.json({ pinned: [...pinnedSet], favorite: [...favoriteSet] });
+  res.json({ pinned: [...pinnedSet], favorite: [...favoriteSet], folders });
+});
+
+app.put('/api/preferences/folders', (req, res) => {
+  const body = req.body && req.body.folders;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return res.status(400).json({ error: 'folders 格式错误' });
+  folders = body;
+  try { saveFolders(); } catch (e) { return res.status(500).json({ error: e.message }); }
+  res.json({ ok: true, folders });
 });
 
 app.put('/api/preferences/pinned', (req, res) => {
@@ -1194,6 +1235,7 @@ app.post('/api/config', async (req, res) => {
   loadTags();
   loadPinned();
   loadFavorite();
+  loadFolders();
   loadShared();
   await buildIndex();
   startWatcher();
@@ -1320,6 +1362,7 @@ async function listenWithRestart(app, port) {
   loadTags();
   loadPinned();
   loadFavorite();
+  loadFolders();
   loadShared();
   console.log(`已加载 ${Object.keys(sessionNames).length} 个自定义名、${tagLibrary.length} 个 tag、${pinnedSet.size} 个置顶、${favoriteSet.size} 个收藏`);
   await buildIndex();

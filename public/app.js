@@ -35,6 +35,7 @@ const state = {
   filter: 'all',       // 'all' | 'pinned' | 'favorite' | 'shared'
   pinned: new Set(),      // 启动时从 /api/preferences 拉
   favorite: new Set(),    // 启动时从 /api/preferences 拉
+  folders: {},            // 页面目录 { all|favorite: { list: [{id, name}], assign: { sessionId: folderId } } }
   timeRange: localStorage.getItem(LS_TIME_RANGE) || 'all',
   timeFrom: localStorage.getItem(LS_TIME_FROM) || '',
   timeTo: localStorage.getItem(LS_TIME_TO) || '',
@@ -57,6 +58,7 @@ async function loadPreferences() {
     const data = await res.json();
     state.pinned = new Set(data.pinned || []);
     state.favorite = new Set(data.favorite || []);
+    state.folders = data.folders || {};
   } catch (e) { console.warn('preferences 加载失败', e); }
 
   // 一次性迁移：若服务端为空，但旧 localStorage 还有，推到服务端
@@ -277,6 +279,7 @@ function createSessionItem(s) {
         <button class="icon-btn pin-btn ${isPinned ? 'on' : ''}" title="${isPinned ? '取消置顶' : '置顶'}">📌</button>
         <button class="icon-btn fav-btn ${isFav ? 'on' : ''}" title="${isFav ? '取消收藏' : '收藏'}">${isFav ? '★' : '☆'}</button>
         <button class="icon-btn session-copy-btn" title="复制 /resume 命令">复制命令</button>
+        ${folderScope() ? '<button class="icon-btn session-move-btn" title="移动到目录（也可直接拖到目录上）">' + FOLDER_ICON + '</button>' : ''}
       </div>
       <div class="session-actions-right">
         <button class="icon-btn session-delete-btn" title="删除该会话（不可恢复）">删除</button>
@@ -304,6 +307,18 @@ function createSessionItem(s) {
     ev.stopPropagation();
     copyResumeCommand(s.sessionId, copyBtn);
   });
+  const moveBtn = item.querySelector('.session-move-btn');
+  if (moveBtn) {
+    moveBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      openFolderMenu(moveBtn, s.sessionId);
+    });
+    item.draggable = true;
+    item.addEventListener('dragstart', (ev) => {
+      ev.dataTransfer.setData('text/x-session-id', s.sessionId);
+      ev.dataTransfer.effectAllowed = 'move';
+    });
+  }
   const delBtn = item.querySelector('.session-delete-btn');
   delBtn.addEventListener('click', (ev) => {
     ev.stopPropagation();
@@ -371,8 +386,11 @@ function togglePin(id) {
 }
 
 function toggleFavorite(id) {
-  if (state.favorite.has(id)) state.favorite.delete(id);
-  else state.favorite.add(id);
+  if (state.favorite.has(id)) {
+    state.favorite.delete(id);
+    const fav = state.folders.favorite;
+    if (fav && fav.assign && fav.assign[id]) { delete fav.assign[id]; persistFolders(); }
+  } else state.favorite.add(id);
   applyFilterAndSort();
   persistFavorite();
 }
@@ -461,13 +479,33 @@ state.expandedProjects = loadIdSet(LS_PROJ_EXPANDED);
 
 function renderList() {
   listEl.innerHTML = '';
-  if (!state.sessions.length) {
+  closeFolderMenu();
+  folderNewBtn.hidden = !folderScope();
+  if (!state.sessions.length && !(folderScope() && scopeFolders(folderScope()).list.length)) {
     listEl.innerHTML = '<div style="padding:20px;color:#7a818c;text-align:center;">无匹配会话</div>';
     return;
   }
+  const scope = folderScope();
+  let rest = state.sessions;
+  if (scope) {
+    const f = scopeFolders(scope);
+    const valid = new Set(f.list.map(x => x.id));
+    const byFolder = new Map(f.list.map(x => [x.id, []]));
+    rest = [];
+    for (const s of state.sessions) {
+      const fid = f.assign[s.sessionId];
+      if (valid.has(fid)) byFolder.get(fid).push(s); else rest.push(s);
+    }
+    const filtering = !!(state.query || state.selectedTagFilter.size || state.timeRange !== 'all');
+    for (const folder of f.list) {
+      const ss = byFolder.get(folder.id);
+      if (filtering && !ss.length) continue;
+      listEl.appendChild(createFolderNode(folder, ss, filtering));
+    }
+  }
   // 按项目分组
   const groups = new Map();
-  for (const s of state.sessions) {
+  for (const s of rest) {
     const key = s.projectPath || '(未知)';
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(s);
@@ -483,6 +521,194 @@ function renderList() {
     listEl.appendChild(createProjectNode(projectPath, sessions, isSearching));
   }
 }
+
+// ---- 页面目录：全部 / 收藏 各有一套，只影响侧栏分组，不动会话文件 ----
+const LS_FOLDER_EXPANDED = 'cv.folderExpanded';
+const FOLDER_ICON = '<svg class="folder-ic folder-ic-closed" viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h5l2 2h9a2 2 0 0 1 2 2v1H2V6Z" fill="#60a5fa"/><path d="M2 9h20v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9Z" fill="#3b82f6"/></svg>';
+const FOLDER_OPEN_ICON = '<svg class="folder-ic folder-ic-open" viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h5l2 2h9a2 2 0 0 1 2 2v2H2V6Z" fill="#60a5fa"/><path d="M4.5 11h18l-2.2 7.6A2 2 0 0 1 18.4 20H3.6a1.6 1.6 0 0 1-1.55-2l1.6-6.3a1 1 0 0 1 .85-.7Z" fill="#3b82f6"/></svg>';
+state.expandedFolders = loadIdSet(LS_FOLDER_EXPANDED);
+
+function folderScope() {
+  return (!SHARE_ID && (state.filter === 'all' || state.filter === 'favorite')) ? state.filter : null;
+}
+
+function scopeFolders(scope) {
+  const f = state.folders[scope] || (state.folders[scope] = {});
+  if (!Array.isArray(f.list)) f.list = [];
+  if (!f.assign || typeof f.assign !== 'object') f.assign = {};
+  return f;
+}
+
+async function persistFolders() {
+  try {
+    await fetch('/api/preferences/folders', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folders: state.folders }),
+    });
+  } catch (e) { console.warn('保存目录失败', e); }
+}
+
+function moveToFolder(sessionId, folderId) {
+  const f = scopeFolders(folderScope());
+  if (folderId) f.assign[sessionId] = folderId;
+  else delete f.assign[sessionId];
+  renderList();
+  persistFolders();
+}
+
+async function createFolder(moveSessionId) {
+  const name = (await askDialog({ title: '新建目录', input: '', okText: '创建' }) || '').trim();
+  if (!name) return;
+  const f = scopeFolders(folderScope());
+  if (f.list.some(x => x.name === name)) return showError('同名目录已存在');
+  const folder = { id: 'fd-' + Math.random().toString(36).slice(2, 10), name };
+  f.list.push(folder);
+  state.expandedFolders.add(`${folderScope()}:${folder.id}`);
+  saveIdSet(LS_FOLDER_EXPANDED, state.expandedFolders);
+  if (moveSessionId) f.assign[moveSessionId] = folder.id;
+  renderList();
+  persistFolders();
+}
+
+async function renameFolder(folder) {
+  const name = (await askDialog({ title: '重命名目录', input: folder.name, okText: '保存' }) || '').trim();
+  if (!name || name === folder.name) return;
+  if (scopeFolders(folderScope()).list.some(x => x.name === name)) return showError('同名目录已存在');
+  folder.name = name;
+  renderList();
+  persistFolders();
+}
+
+async function deleteFolder(folder) {
+  const ok = await askDialog({
+    title: '删除目录',
+    message: `删除目录「${folder.name}」？\n里面的会话会回到未分类，不会删除会话本身。`,
+    okText: '删除', danger: true,
+  });
+  if (!ok) return;
+  const f = scopeFolders(folderScope());
+  f.list = f.list.filter(x => x.id !== folder.id);
+  for (const sid of Object.keys(f.assign)) if (f.assign[sid] === folder.id) delete f.assign[sid];
+  renderList();
+  persistFolders();
+}
+
+// 拖放：会话拖到目录上移入，拖到项目分组上移出目录
+function makeDropTarget(el, folderId) {
+  el.addEventListener('dragover', (ev) => {
+    if (!ev.dataTransfer.types.includes('text/x-session-id')) return;
+    ev.preventDefault();
+    el.classList.add('drop-over');
+  });
+  el.addEventListener('dragleave', () => el.classList.remove('drop-over'));
+  el.addEventListener('drop', (ev) => {
+    ev.preventDefault();
+    el.classList.remove('drop-over');
+    const sid = ev.dataTransfer.getData('text/x-session-id');
+    if (sid) moveToFolder(sid, folderId);
+  });
+}
+
+// 目录排序：拖目录标题到另一个目录标题的上半 / 下半，放到它前面 / 后面
+function makeFolderSortable(header, folder) {
+  header.draggable = true;
+  header.addEventListener('dragstart', (ev) => {
+    ev.dataTransfer.setData('text/x-folder-id', folder.id);
+    ev.dataTransfer.effectAllowed = 'move';
+  });
+  const isAfter = (ev) => ev.offsetY > header.offsetHeight / 2;
+  header.addEventListener('dragover', (ev) => {
+    if (!ev.dataTransfer.types.includes('text/x-folder-id')) return;
+    ev.preventDefault();
+    header.classList.toggle('drop-after', isAfter(ev));
+    header.classList.toggle('drop-before', !isAfter(ev));
+  });
+  header.addEventListener('dragleave', () => header.classList.remove('drop-before', 'drop-after'));
+  header.addEventListener('drop', (ev) => {
+    header.classList.remove('drop-before', 'drop-after');
+    const fid = ev.dataTransfer.getData('text/x-folder-id');
+    if (!fid || fid === folder.id) return;
+    ev.preventDefault();
+    const f = scopeFolders(folderScope());
+    const moving = f.list.find(x => x.id === fid);
+    if (!moving) return;
+    f.list = f.list.filter(x => x.id !== fid);
+    const idx = f.list.findIndex(x => x.id === folder.id) + (isAfter(ev) ? 1 : 0);
+    f.list.splice(idx, 0, moving);
+    renderList();
+    persistFolders();
+  });
+}
+
+function createFolderNode(folder, sessions, autoExpand) {
+  const key = `${folderScope()}:${folder.id}`;
+  const wrap = document.createElement('div');
+  wrap.className = 'project-node folder-node';
+  if (autoExpand || state.expandedFolders.has(key)) wrap.classList.add('open');
+  const header = document.createElement('div');
+  header.className = 'project-header folder-header';
+  header.innerHTML = `
+    <span class="proj-caret">▶</span>
+    ${FOLDER_ICON}${FOLDER_OPEN_ICON}
+    <span class="folder-name" title="${escapeHtml(folder.name)}">${escapeHtml(folder.name)}</span>
+    <button class="folder-op" data-op="rename" title="重命名">✎</button>
+    <button class="folder-op" data-op="delete" title="删除目录（会话不删）">×</button>
+    <span class="proj-count">${sessions.length}</span>
+  `;
+  const body = document.createElement('div');
+  body.className = 'project-body';
+  header.addEventListener('click', (ev) => {
+    const op = ev.target.closest('.folder-op');
+    if (op) {
+      ev.stopPropagation();
+      if (op.dataset.op === 'rename') renameFolder(folder); else deleteFolder(folder);
+      return;
+    }
+    const open = wrap.classList.toggle('open');
+    if (open) state.expandedFolders.add(key); else state.expandedFolders.delete(key);
+    saveIdSet(LS_FOLDER_EXPANDED, state.expandedFolders);
+  });
+  makeDropTarget(header, folder.id);
+  makeFolderSortable(header, folder);
+  renderProjectSessions(body, sessions);
+  wrap.appendChild(header);
+  wrap.appendChild(body);
+  return wrap;
+}
+
+const folderNewBtn = $('#folder-new-btn');
+folderNewBtn.addEventListener('click', () => createFolder());
+
+let folderMenu = null;
+function closeFolderMenu() {
+  if (folderMenu) { folderMenu.remove(); folderMenu = null; }
+}
+function openFolderMenu(anchor, sessionId) {
+  closeFolderMenu();
+  const f = scopeFolders(folderScope());
+  const current = f.assign[sessionId];
+  const menu = document.createElement('div');
+  menu.className = 'folder-menu';
+  menu.innerHTML = f.list.map(x => `<button data-id="${x.id}" class="${x.id === current ? 'on' : ''}">${FOLDER_ICON}${escapeHtml(x.name)}</button>`).join('')
+    + (current ? '<button data-id="">↩ 移出目录</button>' : '')
+    + '<button data-new="1">＋ 新建目录并移入</button>';
+  menu.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const b = ev.target.closest('button');
+    if (!b) return;
+    closeFolderMenu();
+    if (b.dataset.new) createFolder(sessionId);
+    else if (b.dataset.id !== current) moveToFolder(sessionId, b.dataset.id || null);
+  });
+  document.body.appendChild(menu);
+  const r = anchor.getBoundingClientRect();
+  menu.style.top = Math.min(r.bottom + 4, innerHeight - menu.offsetHeight - 8) + 'px';
+  menu.style.left = Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8)) + 'px';
+  folderMenu = menu;
+}
+document.addEventListener('click', closeFolderMenu);
+window.addEventListener('blur', closeFolderMenu);
 
 function createProjectNode(projectPath, sessions, autoExpand) {
   const wrap = document.createElement('div');
@@ -510,6 +736,8 @@ function createProjectNode(projectPath, sessions, autoExpand) {
     }
     saveIdSet(LS_PROJ_EXPANDED, state.expandedProjects);
   });
+
+  if (folderScope()) makeDropTarget(header, null);
 
   const body = document.createElement('div');
   body.className = 'project-body';
@@ -661,7 +889,7 @@ function viewBlocks(m, ctx, mode) {
     if (m.role !== 'assistant') return null;
     return keep(b => b.type === 'tool_use' && ctx.results.get(b.id)?.is_error);
   }
-  if (m.role !== 'assistant') return mode === 'chat' && m.role === 'command_output' ? null : m.blocks;
+  if (m.role !== 'assistant') return mode === 'chat' && (m.role === 'command_output' || m.role === 'system_notice') ? null : m.blocks;
   if (mode === 'chat') return keep(b => b.type === 'text');
   if (mode === 'tools') return m.blocks;
   // 默认：有文字/思考 → 显示；否则看是否含"有视觉价值"的工具（Edit/Write、子 Agent 等）
@@ -852,7 +1080,7 @@ async function promptRename(sessionId, current) {
 function renderMessage(msg, ctx = state.detail) {
   const wrap = document.createElement('div');
   const cssRole = msg.role === 'tool_result' ? 'tool-result'
-                 : msg.role === 'command_output' ? 'command-output'
+                 : msg.role === 'command_output' || msg.role === 'system_notice' ? 'command-output'
                  : msg.role;
   wrap.className = 'msg msg-' + cssRole;
   wrap.dataset.i = msg.i;
@@ -868,6 +1096,8 @@ function renderMessage(msg, ctx = state.detail) {
     roleLabel = '工具结果'; roleClass = 'tool';
   } else if (msg.role === 'command_output') {
     roleLabel = '命令输出'; roleClass = 'tool';
+  } else if (msg.role === 'system_notice') {
+    roleLabel = '系统通知'; roleClass = 'tool';
   } else {
     roleLabel = msg.role; roleClass = 'tool';
   }
