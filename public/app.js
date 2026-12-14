@@ -278,7 +278,7 @@ function createSessionItem(s) {
       <div class="session-actions-left">
         <button class="icon-btn pin-btn ${isPinned ? 'on' : ''}" title="${isPinned ? '取消置顶' : '置顶'}">📌</button>
         <button class="icon-btn fav-btn ${isFav ? 'on' : ''}" title="${isFav ? '取消收藏' : '收藏'}">${isFav ? '★' : '☆'}</button>
-        <button class="icon-btn session-copy-btn" title="复制 /resume 命令">复制命令</button>
+        <button class="icon-btn session-copy-btn" title="在 iTerm 中恢复该会话（claude --resume）">打开终端</button>
         ${folderScope() ? '<button class="icon-btn session-move-btn" title="移动到目录（也可直接拖到目录上）">' + FOLDER_ICON + '</button>' : ''}
       </div>
       <div class="session-actions-right">
@@ -305,7 +305,7 @@ function createSessionItem(s) {
   const copyBtn = item.querySelector('.session-copy-btn');
   copyBtn.addEventListener('click', (ev) => {
     ev.stopPropagation();
-    copyResumeCommand(s.sessionId, copyBtn);
+    openTerminal(s.sessionId, copyBtn);
   });
   const moveBtn = item.querySelector('.session-move-btn');
   if (moveBtn) {
@@ -458,19 +458,22 @@ async function copyText(text) {
   }
 }
 
-async function copyResumeCommand(sessionId, btn) {
+async function openTerminal(sessionId, btn) {
+  btn.disabled = true;
   try {
-    await copyText(`/resume ${sessionId}`);
-    const original = btn.textContent;
-    btn.textContent = '已复制';
+    const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/open-terminal`, { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    btn.textContent = '已打开';
     btn.classList.add('copied');
     setTimeout(() => {
-      btn.textContent = original;
+      btn.textContent = '打开终端';
       btn.classList.remove('copied');
     }, 1200);
   } catch (e) {
-    btn.textContent = '失败';
-    setTimeout(() => { btn.textContent = '复制命令'; }, 1200);
+    showError(e.message);
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -1116,6 +1119,29 @@ function renderMessage(msg, ctx = state.detail) {
     ${msg.model ? `<span style="font-family:ui-monospace,monospace;">${escapeHtml(msg.model)}</span>` : ''}
     ${usageHtml}
   `;
+  // 复制本条消息的文字原文（Markdown 源码），不含工具调用和思考过程
+  const copyTextContent = msg.blocks.filter(b => b.type === 'text').map(b => b.text).join('\n\n');
+  if (copyTextContent) {
+    const copyBtn = document.createElement('button');
+    copyBtn.className = 'msg-copy-btn';
+    copyBtn.textContent = '复制';
+    copyBtn.title = '复制本条消息文字';
+    copyBtn.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      try {
+        await copyText(copyTextContent);
+        copyBtn.textContent = '已复制';
+        copyBtn.classList.add('copied');
+      } catch {
+        copyBtn.textContent = '失败';
+      }
+      setTimeout(() => {
+        copyBtn.textContent = '复制';
+        copyBtn.classList.remove('copied');
+      }, 1200);
+    });
+    header.appendChild(copyBtn);
+  }
   wrap.appendChild(header);
 
   for (const block of msg.blocks) {
@@ -2628,6 +2654,15 @@ window.addEventListener('resize', () => {
 });
 
 $('#stats-btn').addEventListener('click', openStats);
+$('#new-session-btn').addEventListener('click', async () => {
+  try {
+    const res = await fetch('/api/open-terminal', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+  } catch (e) {
+    showError(e.message);
+  }
+});
 $('#stats-close').addEventListener('click', closeStats);
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && !statsOverlay.hidden) closeStats();

@@ -356,6 +356,7 @@ async function parseSessionFile(filePath, projectPath) {
   let lastContextSize = 0;  // 末次 assistant 的 input + cache_creation + cache_read
   let lastModel = null;
   let aiTitle = '';         // Claude Code 自动生成的标题，会更新，取最后一条
+  let cwd = '';             // 会话启动目录；目录名解码有损（路径含 - 会被还原成 /），恢复会话以它为准
   // 同一条回复按内容块拆成多行、每行带相同 usage，按 message.id 去重后才能累加
   const usageByMessage = new Map();
 
@@ -372,6 +373,8 @@ async function parseSessionFile(filePath, projectPath) {
       if (!startTime || ts < startTime) startTime = ts;
       if (!endTime || ts > endTime) endTime = ts;
     }
+
+    if (!cwd && obj.cwd) cwd = obj.cwd;
 
     if (obj.type === 'ai-title' && obj.aiTitle) {
       aiTitle = obj.aiTitle;
@@ -469,6 +472,7 @@ async function parseSessionFile(filePath, projectPath) {
     },
     searchText: searchChunks.join('\n').toLowerCase(),
     filePath,
+    cwd,
     usageByModel,
     usageByDay,
   };
@@ -918,6 +922,42 @@ app.get('/api/config', (req, res) => {
     projectsDir: PROJECTS_DIR,
     projectsDirExists: fs.existsSync(PROJECTS_DIR),
   });
+});
+
+// 在 iTerm 新窗口里 cd 到会话目录并 claude --resume。命令走 argv 传入 AppleScript，避免拼接注入
+const ITERM_SCRIPT = `on run argv
+  set wasRunning to application "iTerm" is running
+  tell application "iTerm"
+    activate
+    if wasRunning or (count of windows) = 0 then
+      set w to (create window with default profile)
+    else
+      set w to current window
+    end if
+    tell current session of w to write text (item 1 of argv)
+  end tell
+end run`;
+const shellQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+
+function runInITerm(res, cmd) {
+  if (process.platform !== 'darwin') return res.status(400).json({ error: '仅支持 macOS + iTerm' });
+  execFile('osascript', ['-e', ITERM_SCRIPT, cmd], (err, stdout, stderr) => {
+    if (err) return res.status(500).json({ error: '打开 iTerm 失败: ' + (stderr || err.message).trim() });
+    res.json({ ok: true, command: cmd });
+  });
+}
+
+app.post('/api/sessions/:id/open-terminal', (req, res) => {
+  const id = req.params.id;
+  const entry = sessionIndex.get(id);
+  if (!entry) return res.status(404).json({ error: '会话不存在' });
+  const dir = [entry.cwd, entry.meta.projectPath].find(d => d && fs.existsSync(d));
+  runInITerm(res, (dir ? `cd ${shellQuote(dir)} && ` : '') + `claude --resume ${shellQuote(id)}`);
+});
+
+// 新建终端：在用户主目录开一个新的 claude 会话
+app.post('/api/open-terminal', (req, res) => {
+  runInITerm(res, `cd ${shellQuote(os.homedir())} && claude`);
 });
 
 app.delete('/api/sessions/:id', (req, res) => {

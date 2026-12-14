@@ -395,7 +395,7 @@ html, body {
   border-color: var(--yellow);
   color: var(--yellow);
 }
-/* 复制命令是最常用的操作，用强调色高亮（加 .session-item 和 !important 才能盖过后面的 .icon-btn 边框规则） */
+/* 打开终端是最常用的操作，用强调色高亮（加 .session-item 和 !important 才能盖过后面的 .icon-btn 边框规则） */
 .session-item .session-copy-btn {
   background: var(--accent-soft-bg);
   border-color: var(--accent-soft-border) !important;
@@ -1075,6 +1075,21 @@ body:has(#stats-overlay:not([hidden])) .topbar { display: none; }
 .msg-role.user { color: var(--accent-2); }
 .msg-role.assistant { color: var(--purple); }
 .msg-role.tool { color: var(--yellow); }
+/* 消息复制按钮：悬停消息时才显示 */
+.msg-copy-btn {
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--line-1);
+  background: var(--bg-surface);
+  color: var(--text-3);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity .15s;
+}
+.msg:hover .msg-copy-btn, .msg-copy-btn:focus-visible { opacity: 1; }
+.msg-copy-btn:hover { color: var(--text-1); border-color: var(--accent-soft-border); }
+.msg-copy-btn.copied { opacity: 1; background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
 
 .msg-text {
   word-break: break-word;
@@ -1862,6 +1877,7 @@ body:has(.modal:not([hidden])) .topbar { display: none; }
 /* 分享模式：只读，侧栏只列已分享会话；隐藏顶栏、置顶/收藏和各类编辑入口 */
 .share-mode #filter-tabs,
 .share-mode .session-actions,
+.share-mode .new-session-btn,
 .share-mode #topbar,
 .share-mode .rename-btn,
 .share-mode .h-tags-row { display: none; }
@@ -1877,6 +1893,18 @@ body:has(.modal:not([hidden])) .topbar { display: none; }
   cursor: pointer;
 }
 .folder-new-btn:hover { background: rgba(255, 255, 255, 0.28); }
+.sidebar-header .title { display: flex; align-items: center; justify-content: space-between; }
+.new-session-btn {
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.2);
+  color: var(--sidebar-header-text, #fff);
+  cursor: pointer;
+}
+.new-session-btn:hover { background: rgba(255, 255, 255, 0.32); }
 .folder-name {
   flex: 1;
   font-weight: 600;
