@@ -43,6 +43,7 @@ const state = {
   selectedTagFilter: new Set(loadIdSet('cv.tagFilter')),
   viewMode: localStorage.getItem(LS_VIEW_MODE) || 'chat', // 'chat' | 'default' | 'tools' | 'errors'
   showContext: localStorage.getItem('cv.showContext') === '1',
+  headCollapsed: localStorage.getItem('cv.headCollapsed') === '1', // 详情头部收起，只留标题行
   search: { query: '', hits: [], current: -1 },               // 会话内搜索；hits 是展示列表的下标
   drawer: null,            // null | { kind: 'files' | 'agents' | 'agent', agentId? }
   openFiles: new Set(),    // 改动文件面板里已展开的文件
@@ -837,6 +838,7 @@ function renderDetailHeader(m) {
       ${nameDisplay}
       <button class="rename-btn" title="重命名当前会话">✎ 重命名</button>
       <button class="rename-btn share-btn" title="局域网内其他电脑可通过链接只读查看">${m.shared ? '🔗 分享中' : '🔗 分享'}</button>
+      <button class="tb-btn" id="toggle-head"></button>
     </div>
     <div class="h-info">
       ${fmtTime(m.startTime)} → ${fmtTime(m.endTime)}　·
@@ -846,6 +848,8 @@ function renderDetailHeader(m) {
     ${tokenSummary}
     ${tagsRow}
   `;
+  detailHeader.querySelector('#toggle-head').addEventListener('click', () => setHeadCollapsed(!state.headCollapsed));
+  syncHeadCollapsed();
   detailHeader.querySelector('.rename-btn').addEventListener('click', () => {
     promptRename(m.sessionId, m.customName || '');
   });
@@ -863,6 +867,20 @@ function renderDetailHeader(m) {
     });
   });
   detailHeader.querySelector('#h-tag-manage').addEventListener('click', openTagsModal);
+}
+
+function syncHeadCollapsed() {
+  detailContent.classList.toggle('head-collapsed', state.headCollapsed);
+  const btn = $('#toggle-head');
+  btn.textContent = state.headCollapsed ? '▼ 展开' : '▲ 收起';
+  btn.title = state.headCollapsed ? '展开会话信息和工具栏' : '收起会话信息和工具栏';
+}
+
+function setHeadCollapsed(collapsed) {
+  state.headCollapsed = collapsed;
+  localStorage.setItem('cv.headCollapsed', collapsed ? '1' : '0');
+  syncHeadCollapsed();
+  if (!collapsed) renderContextPanel(); // 收起期间窗口宽度可能变过，曲线按新宽度重画
 }
 
 // 由接口数据整理出渲染所需的上下文；子 Agent 面板用同样的结构
@@ -1832,6 +1850,7 @@ document.addEventListener('keydown', (ev) => {
   if (detailContent.hidden || !statsOverlay.hidden || $('.modal:not([hidden])')) return;
   if (document.activeElement === msgSearchInput) return;
   ev.preventDefault();
+  if (state.headCollapsed) setHeadCollapsed(false); // 搜索框在收起的工具栏里
   msgSearchInput.focus();
   msgSearchInput.select();
 });

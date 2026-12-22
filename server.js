@@ -733,7 +733,7 @@ function listSessions(req, res, onlyShared = false) {
     for (const [id, entry] of sessionIndex) {
       const name = (sessionNames[id] || '').toLowerCase();
       const myTagNames = (tagAssignments[id] || []).map(tid => tagNameMap.get(tid) || '').join(' ');
-      if (entry.searchText.includes(q) || name.includes(q) || myTagNames.includes(q)) matching.add(id);
+      if (entry.searchText.includes(q) || name.includes(q) || myTagNames.includes(q) || id.includes(q)) matching.add(id);
     }
     list = list.filter(m => matching.has(m.sessionId));
   }

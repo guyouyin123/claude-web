@@ -1531,6 +1531,15 @@ body:has(.modal:not([hidden])) .topbar { display: none; }
 }
 .theme-panel-foot { padding: 8px 14px 12px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 
+/* 详情头部收起：只留标题行，隐藏会话信息、工具栏和上下文曲线 */
+.head-collapsed .detail-header { padding-top: 12px; padding-bottom: 12px; }
+.head-collapsed .detail-header > :not(.h-title-row),
+.head-collapsed .detail-toolbar,
+.head-collapsed .context-panel { display: none; }
+.head-collapsed .h-title-row { margin: 0; }
+.head-collapsed .h-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.h-title-row > :not(.h-name) { flex-shrink: 0; }
+
 /* ===== 详情页工具栏 ===== */
 .detail-toolbar {
   display: flex;
