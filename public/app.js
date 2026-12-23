@@ -241,12 +241,7 @@ function applyFilterAndSort() {
     label = `共 ${totalAll} 个会话`;
   }
   statsEl.textContent = label.trim();
-  // 没有任何筛选时不给批量删除，避免一键清空全部会话
-  const filtering = state.filter !== 'all' || state.query || state.selectedTagFilter.size || tFrom || tTo;
-  const deletable = batchDeletable().length;
-  batchDeleteBtn.hidden = state.selectMode || !filtering || !deletable;
-  batchDeleteBtn.textContent = `批量删除 (${deletable})`;
-  syncSelectUI();
+  syncDeleteButtons();
   renderList();
 }
 
@@ -387,7 +382,12 @@ function selectedSessions() {
   return state.sessions.filter(s => state.selected.has(s.sessionId));
 }
 
-function syncSelectUI() {
+function syncDeleteButtons() {
+  // 没有任何筛选时不给批量删除，避免一键清空全部会话
+  const filtering = state.filter !== 'all' || state.query || state.selectedTagFilter.size || getTimeRangeBounds().some(Boolean);
+  const deletable = batchDeletable().length;
+  batchDeleteBtn.hidden = state.selectMode || !filtering || !deletable;
+  batchDeleteBtn.textContent = `批量删除 (${deletable})`;
   const n = selectedSessions().length;
   listEl.classList.toggle('select-mode', state.selectMode);
   selectModeBtn.textContent = state.selectMode ? '取消' : '选择';
@@ -399,13 +399,15 @@ function syncSelectUI() {
 function setSelectMode(on) {
   state.selectMode = on;
   state.selected.clear();
-  applyFilterAndSort();
+  // 不重绘列表，保持目录的展开/收起和滚动位置
+  $$('.session-item.selected', listEl).forEach(el => el.classList.remove('selected'));
+  syncDeleteButtons();
 }
 
 function toggleSelected(id, item) {
   if (!state.selected.delete(id)) state.selected.add(id);
   item.classList.toggle('selected', state.selected.has(id));
-  syncSelectUI();
+  syncDeleteButtons();
 }
 
 // 返回是否执行了删除（用户取消则为 false）
@@ -593,7 +595,7 @@ function renderList() {
       const fid = f.assign[s.sessionId];
       if (valid.has(fid)) byFolder.get(fid).push(s); else rest.push(s);
     }
-    const filtering = !!(state.query || state.selectedTagFilter.size || state.timeRange !== 'all');
+    const filtering = !!(state.query || state.selectedTagFilter.size || getTimeRangeBounds().some(Boolean));
     for (const folder of f.list) {
       const ss = byFolder.get(folder.id);
       if (filtering && !ss.length) continue;
