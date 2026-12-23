@@ -40,13 +40,20 @@
             <option value="7d">近 7 天</option>
             <option value="30d">近 30 天</option>
             <option value="90d">近 90 天</option>
+            <option value="before30d">30 天以前</option>
+            <option value="before90d">90 天以前</option>
             <option value="custom">自定义...</option>
           </select>
           <input id="time-from" type="date" class="time-date" hidden />
           <input id="time-to" type="date" class="time-date" hidden />
           <button id="folder-new-btn" class="folder-new-btn" hidden>＋ 新建目录</button>
         </div>
-        <div id="stats" class="stats"></div>
+        <div class="stats-row">
+          <div id="stats" class="stats"></div>
+          <button id="batch-delete-btn" class="batch-delete-btn" title="删除当前筛选出的会话（置顶和收藏的会保留）" hidden></button>
+          <button id="select-delete-btn" class="batch-delete-btn" hidden></button>
+          <button id="select-mode-btn" class="select-mode-btn" title="勾选多个会话后一起删除">选择</button>
+        </div>
       </div>
       <div id="session-list" class="session-list"></div>
     </aside>

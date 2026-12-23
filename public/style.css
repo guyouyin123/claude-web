@@ -280,10 +280,61 @@ html, body {
   color-scheme: dark;
   width: 130px;
 }
-.stats {
+.stats-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin-top: 8px;
+}
+.stats {
+  flex: 1;
   font-size: 12px;
   color: var(--text-3);
+}
+.batch-delete-btn {
+  padding: 3px 10px;
+  font-size: 12px;
+  border: 1px solid var(--danger-bg-hover);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--red);
+  cursor: pointer;
+}
+.batch-delete-btn:hover { background: var(--danger-bg-hover); }
+.batch-delete-btn:disabled { opacity: 0.5; cursor: default; }
+.batch-delete-btn, .select-mode-btn { flex: 0 0 auto; }
+.select-mode-btn {
+  padding: 3px 10px;
+  font-size: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.15);
+  color: var(--sidebar-header-text, #fff);
+  cursor: pointer;
+}
+.select-mode-btn:hover { background: rgba(255, 255, 255, 0.28); }
+/* 勾选模式：卡片左侧显示勾选框，隐藏卡片上的操作按钮 */
+.select-mode .session-actions { display: none; }
+#session-list.select-mode .session-item { padding-left: 38px; }
+.select-mode .session-item::before {
+  content: '';
+  position: absolute;
+  left: 13px;
+  top: 14px;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--text-3);
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 13px;
+  text-align: center;
+  color: #fff;
+}
+.select-mode .session-item.selected::before {
+  content: '✓';
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
 }
 
 .session-list {
@@ -1887,6 +1938,8 @@ body:has(.modal:not([hidden])) .topbar { display: none; }
 .share-mode #filter-tabs,
 .share-mode .session-actions,
 .share-mode .new-session-btn,
+.share-mode .batch-delete-btn,
+.share-mode .select-mode-btn,
 .share-mode #topbar,
 .share-mode .rename-btn,
 .share-mode .h-tags-row { display: none; }

@@ -29,6 +29,8 @@ const LS_VIEW_MODE = 'cv.messageView'; // 默认模式改为只看对话时换�
 const state = {
   allSessions: [],     // 服务端返回的原始顺序（按时间倒序）
   sessions: [],        // 经过筛选 + 置顶排序后的展示列表
+  selectMode: false,   // 勾选模式：点击卡片是勾选而不是打开
+  selected: new Set(), // 勾选模式下选中的 sessionId
   currentId: null,
   query: '',
   rendered: 0,
@@ -96,6 +98,9 @@ async function loadTagLibrary() {
 const searchInput = $('#search');
 const listEl = $('#session-list');
 const statsEl = $('#stats');
+const batchDeleteBtn = $('#batch-delete-btn');
+const selectDeleteBtn = $('#select-delete-btn');
+const selectModeBtn = $('#select-mode-btn');
 const detailContent = $('#detail-content');
 const emptyTip = $('#empty-tip');
 const detailHeader = $('#detail-header');
@@ -184,6 +189,10 @@ function getTimeRangeBounds() {
     const from = new Date(now.getTime() - days * 24 * 3600 * 1000);
     return [from.toISOString(), null];
   }
+  if (r === 'before30d' || r === 'before90d') {
+    const days = parseInt(r.slice('before'.length), 10);
+    return [null, new Date(now.getTime() - days * 24 * 3600 * 1000).toISOString()];
+  }
   if (r === 'custom') {
     const f = state.timeFrom ? new Date(state.timeFrom + 'T00:00:00').toISOString() : null;
     const t = state.timeTo ? new Date(state.timeTo + 'T23:59:59').toISOString() : null;
@@ -206,7 +215,7 @@ function applyFilterAndSort() {
     list = list.filter(s => {
       const end = s.endTime || s.startTime || '';
       if (tFrom && end < tFrom) return false;
-      if (tTo && end > tTo) return false;
+      if (tTo && (!end || end > tTo)) return false; // 时间未知的不算「以前」，避免被批量删除
       return true;
     });
   }
@@ -232,6 +241,12 @@ function applyFilterAndSort() {
     label = `共 ${totalAll} 个会话`;
   }
   statsEl.textContent = label.trim();
+  // 没有任何筛选时不给批量删除，避免一键清空全部会话
+  const filtering = state.filter !== 'all' || state.query || state.selectedTagFilter.size || tFrom || tTo;
+  const deletable = batchDeletable().length;
+  batchDeleteBtn.hidden = state.selectMode || !filtering || !deletable;
+  batchDeleteBtn.textContent = `批量删除 (${deletable})`;
+  syncSelectUI();
   renderList();
 }
 
@@ -243,6 +258,7 @@ function createSessionItem(s) {
   if (s.sessionId === state.currentId) cls.push('active');
   if (isPinned) cls.push('is-pinned');
   if (isFav) cls.push('is-favorite');
+  if (state.selected.has(s.sessionId)) cls.push('selected');
   item.className = cls.join(' ');
   item.dataset.id = s.sessionId;
   const title = s.customName || s.aiTitle;
@@ -325,7 +341,9 @@ function createSessionItem(s) {
     ev.stopPropagation();
     deleteSession(s);
   });
-  item.addEventListener('click', () => selectSession(s.sessionId));
+  item.addEventListener('click', () => {
+    if (state.selectMode) toggleSelected(s.sessionId, item); else selectSession(s.sessionId);
+  });
   return item;
 }
 
@@ -358,6 +376,81 @@ async function deleteSession(s) {
     showError('删除失败: ' + e.message);
   }
 }
+
+// 当前筛选结果中可批量删除的会话：置顶和收藏的保留
+function batchDeletable() {
+  return state.sessions.filter(s => !state.pinned.has(s.sessionId) && !state.favorite.has(s.sessionId));
+}
+
+// 只算当前列表里看得到的，勾选后又被筛选掉的不删
+function selectedSessions() {
+  return state.sessions.filter(s => state.selected.has(s.sessionId));
+}
+
+function syncSelectUI() {
+  const n = selectedSessions().length;
+  listEl.classList.toggle('select-mode', state.selectMode);
+  selectModeBtn.textContent = state.selectMode ? '取消' : '选择';
+  selectDeleteBtn.hidden = !state.selectMode;
+  selectDeleteBtn.disabled = !n;
+  selectDeleteBtn.textContent = `删除选中 (${n})`;
+}
+
+function setSelectMode(on) {
+  state.selectMode = on;
+  state.selected.clear();
+  applyFilterAndSort();
+}
+
+function toggleSelected(id, item) {
+  if (!state.selected.delete(id)) state.selected.add(id);
+  item.classList.toggle('selected', state.selected.has(id));
+  syncSelectUI();
+}
+
+// 返回是否执行了删除（用户取消则为 false）
+async function batchDeleteSessions(targets, summary) {
+  const names = targets.slice(0, 5).map(s => '· ' + (s.customName || s.aiTitle || s.titlePreview.slice(0, 40)));
+  if (targets.length > 5) names.push(`…等 ${targets.length} 个`);
+  const ok = await askDialog({
+    title: '批量删除会话',
+    message: `${summary}\n此操作不可恢复，会直接删除源文件。\n\n${names.join('\n')}`,
+    okText: `删除 ${targets.length} 个`,
+    danger: true,
+  });
+  if (!ok) return false;
+  batchDeleteBtn.disabled = true;
+  let failed = 0;
+  let lastError = '';
+  for (const s of targets) {
+    try {
+      const res = await fetch(`/api/sessions/${s.sessionId}`, { method: 'DELETE' });
+      if (!res.ok && res.status !== 404) { // 404：已不存在，视为删除成功
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || `HTTP ${res.status}`);
+      }
+      applySessionRemoved(s.sessionId);
+    } catch (e) {
+      failed++;
+      lastError = e.message;
+    }
+  }
+  batchDeleteBtn.disabled = false;
+  if (failed) showError(`${failed} 个会话删除失败: ${lastError}`);
+  return true;
+}
+batchDeleteBtn.addEventListener('click', () => {
+  const targets = batchDeletable();
+  const kept = state.sessions.length - targets.length;
+  batchDeleteSessions(targets, `将删除当前筛选出的 ${targets.length} 个会话${kept ? `（另有 ${kept} 个置顶/收藏的会保留）` : ''}。`);
+});
+selectModeBtn.addEventListener('click', () => setSelectMode(!state.selectMode));
+selectDeleteBtn.addEventListener('click', async () => {
+  const targets = selectedSessions();
+  const marked = targets.filter(s => state.pinned.has(s.sessionId) || state.favorite.has(s.sessionId)).length;
+  const done = await batchDeleteSessions(targets, `将删除选中的 ${targets.length} 个会话${marked ? `（其中 ${marked} 个是置顶/收藏的）` : ''}。`);
+  if (done) setSelectMode(false);
+});
 
 async function persistPinned() {
   try {
